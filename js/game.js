@@ -184,12 +184,19 @@ function decideGhost( game, g ) {
   );
   // Sin salida (callejon): permitir el giro de 180.
   const choices = options.length ? options : [ OPPOSITE[ g.dir ] ];
-  const target = ghostTarget( game, g );
+
+  // Asustado y ya fuera de la pen: huye de Pac-Man maximizando la distancia.
+  // Dentro de la pen conserva el objetivo puerta para no quedarse orbitando.
+  const frightened = isFrightened( game ) && g.escaped;
+  const target = frightened
+    ? { x: Math.round( p.x ), y: Math.round( p.y ) }
+    : ghostTarget( game, g );
 
   // Clyde huye cuando esta a 8 celdas o menos de Pac-Man.
   const fleeing =
-    g.kind === 'shy' &&
-    manhattan( g.x, g.y, Math.round( p.x ), Math.round( p.y ) ) <= 8;
+    frightened ||
+    ( g.kind === 'shy' &&
+      manhattan( g.x, g.y, Math.round( p.x ), Math.round( p.y ) ) <= 8 );
 
   let best = choices[ 0 ];
   let bestDist = fleeing ? -Infinity : Infinity;
