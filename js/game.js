@@ -267,19 +267,33 @@ function update( game, nowMs ) {
 
   movePacman( game );
   game.ghosts.forEach( ( g ) => {
-    if ( g.released ) moveGhost( game, g );
+    if ( g.released && !g.eaten ) moveGhost( game, g );
   } );
 
   for ( const g of game.ghosts ) {
-    if ( collides( game.pacman, g ) ) {
-      game.lives--;
-      if ( game.lives <= 0 ) {
-        game.state = 'lost';
-        return;
-      }
-      resetPositions( game );
-      break;
+    if ( g.eaten || !collides( game.pacman, g ) ) continue;
+
+    // Asustado: se lo come, suma combo y vuelve a la pen hasta el final del modo.
+    if ( isFrightened( game ) ) {
+      game.score += 200 * Math.pow( 2, game.ghostsEaten );
+      game.ghostsEaten++;
+      g.eaten = true;
+      g.released = true;
+      g.escaped = false;
+      g.dir = 'up';
+      g.x = g.homeX;
+      g.y = g.homeY;
+      continue;
     }
+
+    game.lives--;
+    if ( game.lives <= 0 ) {
+      game.state = 'lost';
+      return;
+    }
+    endFrightened( game );
+    resetPositions( game );
+    break;
   }
 
   if ( game.dotsRemaining <= 0 ) game.state = 'won';
