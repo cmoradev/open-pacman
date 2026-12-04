@@ -12,6 +12,7 @@ const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
 
 const PACMAN_SPEED = 0.125; // 1/8 celda/frame -> alinea cada 8 frames
 const GHOST_SPEED = 0.1;    // 1/10 celda/frame
+const FRIGHTENED_MS = 6000; // duracion del modo asustado
 
 // Crea una partida nueva. Copia MAZE (pristino) a game.grid para poder comer
 // dots sin destruir el original, y reiniciar.
@@ -21,7 +22,7 @@ function createGame() {
   grid[ PACMAN_START.y ][ PACMAN_START.x ] = 0;
 
   let dots = 0;
-  for ( const row of grid ) for ( const v of row ) if ( v === 2 ) dots++;
+  for ( const row of grid ) for ( const v of row ) if ( v === 2 || v === 4 ) dots++;
 
   return {
     state: 'start',
@@ -31,6 +32,8 @@ function createGame() {
     grid,
     elapsedMs: 0,      // Reloj de la partida, para liberar fantasmas.
     lastFrameMs: null, // Timestamp del frame anterior.
+    frightenedUntilMs: 0, // 0 = inactivo; si elapsedMs < frightenedUntilMs, modo asustado.
+    ghostsEaten: 0,       // Combo del modo asustado; se reinicia con cada pellet.
     pacman: {
       x: PACMAN_START.x,
       y: PACMAN_START.y,
@@ -48,12 +51,29 @@ function createGame() {
       releaseAtMs: g.releaseAtMs,
       released: false,
       escaped: false,
+      homeX: g.x,    // Celda inicial en la pen, para reaparecer tras ser comido.
+      homeY: g.y,
+      eaten: false,  // Comido: oculto y quieto hasta que acabe el modo.
     } ) ),
   };
 }
 
 function aligned( v ) {
   return Math.abs( v - Math.round( v ) ) < 1e-3;
+}
+
+// El modo asustado esta activo mientras no se agote su reloj.
+function isFrightened( game ) {
+  return game.elapsedMs < game.frightenedUntilMs;
+}
+
+// Cierra el modo asustado y devuelve los fantasmas comidos a la normalidad.
+function endFrightened( game ) {
+  game.frightenedUntilMs = 0;
+  game.ghostsEaten = 0;
+  game.ghosts.forEach( ( g ) => {
+    g.eaten = false;
+  } );
 }
 
 // Una celda es muro para el actor dado?
@@ -100,11 +120,18 @@ function movePacman( game ) {
       p.dir = p.nextDir;
       p.nextDir = null;
     }
-    // Comer dot.
-    if ( grid[ p.y ][ p.x ] === 2 ) {
+    // Comer dot o power pellet.
+    const tile = grid[ p.y ][ p.x ];
+    if ( tile === 2 ) {
       grid[ p.y ][ p.x ] = 0;
       game.score += 10;
       game.dotsRemaining--;
+    } else if ( tile === 4 ) {
+      grid[ p.y ][ p.x ] = 0;
+      game.score += 50;
+      game.dotsRemaining--;
+      game.frightenedUntilMs = game.elapsedMs + FRIGHTENED_MS;
+      game.ghostsEaten = 0;
     }
     // Si no puede seguir, se detiene en la celda.
     if ( !canMove( grid, p.x, p.y, p.dir, 'pacman', false ) ) return;
@@ -157,12 +184,19 @@ function decideGhost( game, g ) {
   );
   // Sin salida (callejon): permitir el giro de 180.
   const choices = options.length ? options : [ OPPOSITE[ g.dir ] ];
-  const target = ghostTarget( game, g );
+
+  // Asustado y ya fuera de la pen: huye de Pac-Man maximizando la distancia.
+  // Dentro de la pen conserva el objetivo puerta para no quedarse orbitando.
+  const frightened = isFrightened( game ) && g.escaped;
+  const target = frightened
+    ? { x: Math.round( p.x ), y: Math.round( p.y ) }
+    : ghostTarget( game, g );
 
   // Clyde huye cuando esta a 8 celdas o menos de Pac-Man.
   const fleeing =
-    g.kind === 'shy' &&
-    manhattan( g.x, g.y, Math.round( p.x ), Math.round( p.y ) ) <= 8;
+    frightened ||
+    ( g.kind === 'shy' &&
+      manhattan( g.x, g.y, Math.round( p.x ), Math.round( p.y ) ) <= 8 );
 
   let best = choices[ 0 ];
   let bestDist = fleeing ? -Infinity : Infinity;
@@ -226,21 +260,40 @@ function update( game, nowMs ) {
     if ( !g.released && game.elapsedMs >= g.releaseAtMs ) g.released = true;
   } );
 
+  // Cerrar el modo asustado cuando se agota su reloj.
+  if ( game.frightenedUntilMs > 0 && game.elapsedMs >= game.frightenedUntilMs ) {
+    endFrightened( game );
+  }
+
   movePacman( game );
   game.ghosts.forEach( ( g ) => {
-    if ( g.released ) moveGhost( game, g );
+    if ( g.released && !g.eaten ) moveGhost( game, g );
   } );
 
   for ( const g of game.ghosts ) {
-    if ( collides( game.pacman, g ) ) {
-      game.lives--;
-      if ( game.lives <= 0 ) {
-        game.state = 'lost';
-        return;
-      }
-      resetPositions( game );
-      break;
+    if ( g.eaten || !collides( game.pacman, g ) ) continue;
+
+    // Asustado: se lo come, suma combo y vuelve a la pen hasta el final del modo.
+    if ( isFrightened( game ) ) {
+      game.score += 200 * Math.pow( 2, game.ghostsEaten );
+      game.ghostsEaten++;
+      g.eaten = true;
+      g.released = true;
+      g.escaped = false;
+      g.dir = 'up';
+      g.x = g.homeX;
+      g.y = g.homeY;
+      continue;
     }
+
+    game.lives--;
+    if ( game.lives <= 0 ) {
+      game.state = 'lost';
+      return;
+    }
+    endFrightened( game );
+    resetPositions( game );
+    break;
   }
 
   if ( game.dotsRemaining <= 0 ) game.state = 'won';
@@ -249,3 +302,4 @@ function update( game, nowMs ) {
 window.createGame = createGame;
 window.update = update;
 window.DIRS = DIRS;
+window.isFrightened = isFrightened;
