@@ -6,6 +6,9 @@ const WALL_COLOR = '#2121ff';
 const DOOR_COLOR = '#ffb8ff';
 const DOT_COLOR = '#ffb897';
 const POWER_PELLET_RADIUS = 6;
+const FRIGHTENED_COLOR = '#2121de';
+const FRIGHTENED_FLASH_MS = 2000;       // ultimos 2 segundos
+const FRIGHTENED_FLASH_INTERVAL_MS = 250;
 
 function cellCenter( x, y ) {
   return { cx: x * TILE + TILE / 2, cy: y * TILE + TILE / 2 };
@@ -148,6 +151,16 @@ function drawGhost( ctx, g, color ) {
   }
 }
 
+// Color del fantasma asustado: azul, con parpadeo blanco en los ultimos 2 s.
+function frightenedColor( game ) {
+  const remaining = game.frightenedUntilMs - game.elapsedMs;
+  if ( remaining <= FRIGHTENED_FLASH_MS ) {
+    const phase = Math.floor( game.elapsedMs / FRIGHTENED_FLASH_INTERVAL_MS );
+    if ( phase % 2 === 0 ) return '#fff';
+  }
+  return FRIGHTENED_COLOR;
+}
+
 function drawHUD( ctx, game, W ) {
   ctx.fillStyle = '#fff';
   ctx.font = '14px "Courier New", monospace';
@@ -171,7 +184,11 @@ function draw( ctx, game, frame ) {
   drawDots( ctx, grid );
   drawPellets( ctx, grid );
   drawPacman( ctx, game.pacman, frame );
-  game.ghosts.forEach( ( g ) => drawGhost( ctx, g, g.color ) );
+  const frightened = isFrightened( game );
+  game.ghosts.forEach( ( g ) => {
+    if ( g.eaten ) return;
+    drawGhost( ctx, g, frightened ? frightenedColor( game ) : g.color );
+  } );
   drawHUD( ctx, game, W );
 }
 
